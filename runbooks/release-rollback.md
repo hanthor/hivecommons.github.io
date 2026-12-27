@@ -24,7 +24,9 @@ broken HTML/CSS to every visitor, so treat any of these as user-impacting.
 - First, check the latest **Link check** run on `main`: visit the
   [Actions](https://github.com/hivecommons/hivecommons.github.io/actions/workflows/links.yml)
   tab, filter to `main` branch, or run
-  `gh run list --workflow links.yml --branch main --limit 1 --repo hivecommons/hivecommons.github.io`.
+  `gh run list --workflow links.yml --branch main --event push --limit 1 --repo hivecommons/hivecommons.github.io`.
+  Keep `--event push`: the 6-hourly availability runs are also on `main`, and they
+  skip these gates.
   If the latest run failed, it already pinpointed the broken link, anchor, redirect, or
   markup — use the error output to guide the fix. A red `build` job there means either
   the Jekyll build itself errored (so the commit never deployed and the live site is
