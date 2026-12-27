@@ -32,9 +32,10 @@ a failure this runbook triages.
    `.github/workflows/close-linked-issues.yml` (keeping the trailing version
    comment), or widen the caller's permissions to what the reusable workflow now
    requires.
-4. Re-run the failed run from the merged PR's close event (Actions tab → the
-   failed run → Re-run jobs) and confirm an issue named in that PR's body
-   actually closes.
+4. Verify a fix on a new run, not a re-run: re-running the failed run reuses the
+   original event's workflow file and pinned reusable-workflow commit, so it cannot
+   pick up a new pin or new permissions. Merging the fix pull request starts a run of
+   its own from the fixed file; confirm that run is green.
 5. While the automation is broken, close the linked issues named in merged PR
    bodies by hand, so the backlog does not grow.
 6. The tracking issue closes itself on the first green run on a merged PR; the

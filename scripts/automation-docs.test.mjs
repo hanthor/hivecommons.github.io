@@ -369,3 +369,11 @@ test("README.md and runbooks/*.md agree with every .github/workflows/*.yml (name
   assert.ok(Object.keys(workflows).length >= 1, "no workflows committed");
   assert.deepEqual(automationDocProblems({ docs, workflows }), [], "fix the prose to match the workflow, or update both deliberately");
 });
+
+test("the close-linked-issues runbook verifies a fix on a new run, never by re-running the failed one", () => {
+  // A re-run keeps the original event's workflow file and reusable-workflow SHA, so
+  // after a re-pin it fails again and reads as though the fix did not work.
+  const triage = /^## Triage\n([\s\S]*?)^## /m.exec(docs["runbooks/close-linked-issues-failure.md"])[1].replace(/\s+/g, " ");
+  assert.match(triage, /Verify a fix on a new run, not a re-run/);
+  assert.doesNotMatch(triage, /Re-run the failed run/i);
+});
