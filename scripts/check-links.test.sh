@@ -44,11 +44,11 @@ case "$url" in
   # fonts.googleapis.com / fonts.gstatic.com are preconnect-only origins the
   # checker must skip without probing: make any probe of them a hard failure.
   *fonts.googleapis.com*|*fonts.gstatic.com*) code=404; body="probed a preconnect origin" ;;
-  *unreachable*) exit 7 ;;
+  *unreachable*) echo "curl: (7) Failed to connect" >&2; printf '000 %s' "$url"; exit 7 ;;
   # A live page that takes 18s to answer (#606): curl gives up with exit 28
   # unless --max-time allows longer than that.
   *slow-page*)
-    if (( max_time <= 18 )); then printf '000 %s' "$url"; exit 28; fi
+    if (( max_time <= 18 )); then echo "curl: (28) Operation timed out" >&2; printf '000 %s' "$url"; exit 28; fi
     code=200; body="<p>fine</p>" ;;
   *) code=200; body="<p>fine</p>" ;;
 esac
@@ -376,7 +376,7 @@ printf '[x](https://example.test/withdrawn)\n' > "$root/node_modules/pkg/README.
 run_checker "$root"
 expect_rc 1 "broken links in walked Markdown files fail"
 expect_out 'ERROR external broken: \.github/pull_request_template\.md -> https://example\.test/broken \(404' ".github template Markdown is walked"
-expect_out 'ERROR external broken: notes/deep/guide\.md -> https://example\.test/unreachable \(000 curl_failed\)' "Markdown in nested directories is walked"
+expect_out 'ERROR external broken: notes/deep/guide\.md -> https://example\.test/unreachable \(000 curl_failed exit 7' "Markdown in nested directories is walked"
 expect_no_out 'node_modules' "packaged READMEs under node_modules are not repo prose"
 expect_out 'External failures: 2\.' "only the two walked files count"
 
@@ -393,7 +393,7 @@ run_checker "$root"
 expect_rc 1 "external failures fail without --external-warn"
 expect_out 'ERROR external broken: index\.html -> https://example\.test/broken \(404' "404 is ERROR"
 expect_out 'ERROR external broken: .*server-error \(500' "5xx is ERROR"
-expect_out 'ERROR external broken: .*unreachable \(000 curl_failed\)' "curl failure is ERROR with 000"
+expect_out 'ERROR external broken: .*unreachable \(000 curl_failed exit 7: curl: \(7\) Failed to connect\)' "curl failure is ERROR with 000 and curl's reason"
 expect_out 'ERROR external soft-404: .*soft404 \(200' "soft-404 body is ERROR despite 200"
 expect_out 'External failures: 4\.' "four external failures, fine URL not counted"
 

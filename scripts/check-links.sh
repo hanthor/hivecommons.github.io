@@ -310,9 +310,15 @@ while IFS=$'\t' read -r source url; do
       continue
     fi
     body="$WORK_DIR/bodies/$(printf '%s' "$url" | shasum | awk '{print $1}')"
-    result="$(curl -sL --max-time "$EXTERNAL_TIMEOUT" -A "$USER_AGENT" -o "$body" -w '%{http_code} %{url_effective}' "$url" 2>/dev/null || printf '000 curl_failed')"
+    result="$(curl -sSL --max-time "$EXTERNAL_TIMEOUT" -A "$USER_AGENT" -o "$body" -w '%{http_code} %{url_effective}' "$url" 2>"$WORK_DIR/curl.err")"
+    status=$?
     code="${result%% *}"
+    code="${code:-000}"
     effective="${result#* }"
+    # Say why curl gave up: a timeout, a DNS fault and a TLS fault need different fixes.
+    if (( status != 0 )); then
+      effective="curl_failed exit $status: $(head -n 1 "$WORK_DIR/curl.err")"
+    fi
     soft=0
     if grep -Eq "$SOFT_404_RE" "$body"; then
       soft=1

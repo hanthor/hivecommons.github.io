@@ -32,7 +32,7 @@ gh run view <run-id> --log-failed --repo hivecommons/hivecommons.github.io
 
 | Job and message | Cause | Action |
 |-----------------|-------|--------|
-| `links`: `ERROR external broken` or `ERROR external soft-404` | The named page links to a URL that is gone or unreachable. `000` with `curl_failed` means no complete answer arrived, which includes a live page slower than `EXTERNAL_TIMEOUT` in `scripts/check-links.sh` | Open the URL. If the fault is transient, re-run (below). If it moved or is gone, fix or remove the link; for a shortcut redirect, change the `MAP` in `make-redirects.sh` and run `./make-redirects.sh` |
+| `links`: `ERROR external broken` or `ERROR external soft-404` | The named page links to a URL that is gone or unreachable. `curl_failed` is followed by curl's exit code and error. `000` with it means no complete answer arrived, which includes a live page slower than `EXTERNAL_TIMEOUT` in `scripts/check-links.sh` | Open the URL. If the fault is transient, re-run (below). If it moved or is gone, fix or remove the link; for a shortcut redirect, change the `MAP` in `make-redirects.sh` and run `./make-redirects.sh` |
 | `links`: `ERROR internal target missing` or another internal error | A committed link or anchor points at nothing | Fix the link or restore the target |
 | `links`: the adopters check names a difference from `ADOPTERS.md` | `hivecommons/hive`'s adopter list changed | Update the band and the note in `index.html` and the adopters sentence in `llms.txt` to match |
 | `links`: the adopters check `could not fetch` | GitHub raw content was unreachable, or `ADOPTERS.md` moved | Re-run; if it repeats, fix the URL in `scripts/check-adopters.mjs` |
