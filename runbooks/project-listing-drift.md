@@ -19,7 +19,11 @@ A repository named there ships but appears nowhere in the project cards or
 1. **It is a project people should discover.** List it: add a card to the `#projects`
    carousel in `projects/index.html` and a bullet to the `## Projects` section of `llms.txt`, in
    the same order (`scripts/llms-txt.test.mjs` fails otherwise), and keep the JSON-LD
-   `SoftwareApplication` nodes in step (`scripts/jsonld-contract.test.mjs`). Merging that
+   `SoftwareApplication` nodes in step (`scripts/jsonld-contract.test.mjs`). In the same
+   change, add the name to `PROJECT_NAMES` in `scripts/carousels.test.mjs`, to the
+   `story-projects` datalist in `stories/index.html` (the story form's project choices),
+   and to the "The family also includes ..." sentence in `index.html`; no test fails on
+   its own if either of the last two is missed. Merging that
    change clears the drift; the next weekly run comments the recovery on the tracking
    issue and closes it.
 2. **It is deliberately unlisted** (a tap, a redirect utility, an internal tool). Add its
