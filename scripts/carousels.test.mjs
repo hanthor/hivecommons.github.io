@@ -1007,7 +1007,7 @@ test("projects scrollend: when supported, ends the programmatic window early and
   assert.equal((u.track.listeners.scrollend || []).length, 0, "no scrollend listener without support");
 });
 
-test("projects IntersectionObserver: observes every slide within the track, picks the most-visible entry, ignores programmatic scrolls", () => {
+test("projects IntersectionObserver: observes every slide within the track, syncs from the scroll position, ignores programmatic scrolls", () => {
   const t = bootProjects();
   assert.equal(t.observers.length, 1);
   const obs = t.observers[0];
@@ -1017,17 +1017,31 @@ test("projects IntersectionObserver: observes every slide within the track, pick
   obs.fire([{ target: t.slides[4], isIntersecting: true, intersectionRatio: 1 }]);
   assertProjectSlide(t, 0, "ignored while boot's programmatic scroll settles");
   t.advance(PROJECT_SCROLL_SETTLE_MS);
+  t.track.scrollLeft = expectedSlideLeft(2);
   obs.fire([
-    { target: t.slides[1], isIntersecting: true, intersectionRatio: 0.6 },
-    { target: t.slides[2], isIntersecting: true, intersectionRatio: 0.9 },
-    { target: t.slides[3], isIntersecting: false, intersectionRatio: 1 },
+    { target: t.slides[1], isIntersecting: false, intersectionRatio: 0 },
+    { target: t.slides[4], isIntersecting: true, intersectionRatio: 1 },
   ]);
-  assertProjectSlide(t, 2, "highest intersecting ratio wins; non-intersecting entries are skipped");
-  obs.fire([{ target: t.slides[0], isIntersecting: false, intersectionRatio: 0 }]);
-  assertProjectSlide(t, 2, "no intersecting entry -> unchanged");
+  assertProjectSlide(t, 2, "the slide the track sits at wins, not the one that just came into view");
   const noIO = bootProjects({ intersectionObserver: false });
   assert.equal(noIO.observers.length, 0, "feature-detected; no observer created when absent");
   assertProjectSlide(noIO, 0);
+});
+
+test("projects IntersectionObserver: a callback delivered after the settle window does not make Next skip slides", () => {
+  const t = bootProjects({ reduceMotion: true });
+  t.advance(PROJECT_SCROLL_SETTLE_REDUCED_MS);
+  for (let i = 1; i < PROJECT_SLIDES; i++) {
+    t.next.dispatch("click");
+    t.advance(PROJECT_SCROLL_SETTLE_REDUCED_MS);
+    // Three slides fit in the track, so scrolling to slide i brings i + 2 into view.
+    const entered = t.slides[i + 2];
+    t.observers[0].fire([
+      { target: t.slides[i - 1], isIntersecting: false, intersectionRatio: 0 },
+      ...(entered ? [{ target: entered, isIntersecting: true, intersectionRatio: 1 }] : []),
+    ]);
+    assertProjectSlide(t, i, `after ${i} click(s)`);
+  }
 });
 
 test("projects no-op guards: no carousel or a single slide leaves dots and controls hidden and schedules nothing", () => {
