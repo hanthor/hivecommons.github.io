@@ -25,7 +25,7 @@ import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { ROOT, htmlFiles, isRedirectPage } from "./html-pages.mjs";
-import { ACMM, CAROUSEL, ENGINES, HERO, KEYBOARD, MOTION, NO_JS, PAGES, PROJECT_SITE_PREFIXES, SCHEMES, SCHEME_MARKER, STORY_DIALOG, VIEWPORTS, acmmKeyboardProblems, acmmProblems, attachRuntimeErrorCollectors, carouselProblems, dialogKeyboardProblems, dialogProblems, engineWithheldScrolls, focusVisibilityProblems, heroProblems, motionProblems, noJsProblems, overflowProblems, paletteBackgrounds, pinnedPlaywrightVersion, runGate, runtimeErrorProblems, schemeProblems } from "./viewport-layout.mjs";
+import { ACMM, CAROUSEL, CAROUSEL_KEYBOARD, ENGINES, HERO, KEYBOARD, MOTION, NO_JS, PAGES, PROJECT_SITE_PREFIXES, SCHEMES, SCHEME_MARKER, STORY_DIALOG, VIEWPORTS, acmmKeyboardProblems, acmmProblems, attachRuntimeErrorCollectors, carouselKeyboardProblems, carouselProblems, dialogKeyboardProblems, dialogProblems, engineWithheldScrolls, focusVisibilityProblems, heroProblems, motionProblems, noJsProblems, overflowProblems, paletteBackgrounds, pinnedPlaywrightVersion, runGate, runtimeErrorProblems, schemeProblems } from "./viewport-layout.mjs";
 
 // The prefilled issue URL a clean dialog flow reports, built from the same
 // contract config the gate asserts (template, title, field values).
@@ -189,6 +189,12 @@ function cleanAcmmKeyboardFlow(over = {}) {
   };
 }
 
+// A clean carousel keyboard flow: the next control reached by Tab, and both
+// Enter and Space advancing the slide.
+function cleanCarouselKeyboardFlow(over = {}) {
+  return { name: "hero", missing: [], reached: true, tabs: 12, enterAdvanced: true, spaceAdvanced: true, ...over };
+}
+
 // The completeness rule the gate's PAGES list had no enforcement for (#459).
 // Every static gate iterates htmlFiles() and filters redirect shortcuts out
 // with isRedirectPage(), so a newly added content page is picked up by them
@@ -307,6 +313,9 @@ function fakeDriver(scripted = {}) {
         async acmmKeyboardFlow() {
           acmmKeyboardAsked.push(key);
           return behaviour.acmmKeyboard ?? cleanAcmmKeyboardFlow();
+        },
+        async carouselKeyboardFlow(target) {
+          return behaviour.carouselKeyboard ?? cleanCarouselKeyboardFlow({ name: target.name });
         },
         async heroVisibility() {
           heroAsked.push(key);
@@ -937,6 +946,44 @@ test("dialogKeyboardProblems: a driver that reports no leak list and no landings
   assert.deepEqual(dialogKeyboardProblems(STORY_DIALOG.page, VIEWPORTS[0], minimal), []);
 });
 
+test("carouselKeyboardProblems: a clean flow reports nothing", () => {
+  assert.deepEqual(carouselKeyboardProblems("index.html", VIEWPORTS[0], cleanCarouselKeyboardFlow()), []);
+});
+
+test("carouselKeyboardProblems: an unreachable next control is the #621 shape and nothing downstream is asserted", () => {
+  const problems = carouselKeyboardProblems("index.html", VIEWPORTS[0], cleanCarouselKeyboardFlow({ reached: false, enterAdvanced: false, spaceAdvanced: false }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /hero carousel's next control is not reached by Tab within 60 presses/);
+  assert.match(problems[0], /#621/);
+});
+
+test("carouselKeyboardProblems: Enter and Space that do not advance the slide are each reported", () => {
+  const enter = carouselKeyboardProblems("projects/index.html", VIEWPORTS[2], cleanCarouselKeyboardFlow({ name: "projects", enterAdvanced: false }));
+  assert.equal(enter.length, 1);
+  assert.match(enter[0], /Enter on the projects carousel's next control does not advance/);
+  const space = carouselKeyboardProblems("projects/index.html", VIEWPORTS[2], cleanCarouselKeyboardFlow({ name: "projects", spaceAdvanced: false }));
+  assert.equal(space.length, 1);
+  assert.match(space[0], /Space on the projects carousel's next control does not advance/);
+});
+
+test("carouselKeyboardProblems: selectors the markup no longer carries are named", () => {
+  const problems = carouselKeyboardProblems("index.html", VIEWPORTS[0], cleanCarouselKeyboardFlow({ missing: ["[data-hero-next]"], reached: false }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /\[data-hero-next\]/);
+});
+
+test("CAROUSEL_KEYBOARD: targets mirror HERO and CAROUSEL", () => {
+  const [hero, projects] = CAROUSEL_KEYBOARD;
+  assert.equal(hero.page, HERO.page);
+  assert.equal(hero.slide, HERO.slide);
+  assert.deepEqual(hero.viewportNames, HERO.viewportNames);
+  assert.equal(projects.page, CAROUSEL.page);
+  assert.equal(projects.slide, CAROUSEL.slide);
+  assert.equal(projects.currentClass, CAROUSEL.currentClass);
+  assert.deepEqual(projects.viewportNames, CAROUSEL.viewportNames);
+  assert.equal(projects.next, CAROUSEL.next);
+});
+
 test("acmmKeyboardProblems: a clean keyboard flow reports nothing", () => {
   assert.deepEqual(acmmKeyboardProblems(ACMM.page, VIEWPORTS[0], cleanAcmmKeyboardFlow()), []);
 });
@@ -1397,6 +1444,9 @@ test("runGate: a synthetic page whose inline script throws and that references a
         async acmmKeyboardFlow() {
           return cleanAcmmKeyboardFlow();
         },
+        async carouselKeyboardFlow() {
+          return cleanCarouselKeyboardFlow();
+        },
         async heroVisibility() {
           return cleanHeroFlow();
         },
@@ -1494,6 +1544,9 @@ test("runGate: a page that cannot be measured fails the run, and its handle is s
           throw new Error("not reached");
         },
         async acmmKeyboardFlow() {
+          throw new Error("not reached");
+        },
+        async carouselKeyboardFlow() {
           throw new Error("not reached");
         },
         async heroVisibility() {

@@ -166,7 +166,7 @@ import {
   schemeProblems,
 } from "./viewport-layout_engines.mjs";
 import { CAROUSEL, MOTION, carouselProblems, engineWithheldScrolls, motionProblems } from "./viewport-layout_carousel.mjs";
-import { ACMM, HERO, KEYBOARD, NO_JS, STORY_DIALOG, acmmKeyboardProblems, acmmProblems, dialogKeyboardProblems, dialogProblems, focusVisibilityProblems, heroProblems, noJsProblems } from "./viewport-layout_hero.mjs";
+import { ACMM, CAROUSEL_KEYBOARD, HERO, KEYBOARD, NO_JS, STORY_DIALOG, acmmKeyboardProblems, acmmProblems, carouselKeyboardProblems, dialogKeyboardProblems, dialogProblems, focusVisibilityProblems, heroProblems, noJsProblems } from "./viewport-layout_hero.mjs";
 
 // Renders every page at every viewport in every engine and color scheme
 // through `driver` and returns the list of layout problems (empty when the
@@ -175,6 +175,7 @@ import { ACMM, HERO, KEYBOARD, NO_JS, STORY_DIALOG, acmmKeyboardProblems, acmmPr
 // `focusWalk(keyboard)`, `carouselReach(carousel)`,
 // `dialogKeyboardFlow(storyDialog)`, `dialogFlow(storyDialog)`,
 // `acmmTablist(acmm)`, `acmmKeyboardFlow(acmm, keyboard)`,
+// `carouselKeyboardFlow(target, keyboard)` (#621),
 // `heroVisibility(hero)`, `runtimeErrors()` and `close()` — the keyboard step
 // of a pair runs before its pointer twin: the pointer dialog flow leaves the
 // dialog open (a second showModal() would throw), and the pointer tablist
@@ -202,7 +203,7 @@ import { ACMM, HERO, KEYBOARD, NO_JS, STORY_DIALOG, acmmKeyboardProblems, acmmPr
 // more than one.
 export async function runGate(
   driver,
-  { engines = ENGINES, pages = PAGES, viewports = VIEWPORTS, schemes = SCHEMES, carousel = CAROUSEL, storyDialog = STORY_DIALOG, acmm = ACMM, hero = HERO, schemeMarker = SCHEME_MARKER, motion = MOTION, noJs = NO_JS, keyboard = KEYBOARD } = {},
+  { engines = ENGINES, pages = PAGES, viewports = VIEWPORTS, schemes = SCHEMES, carousel = CAROUSEL, carouselKeyboard = CAROUSEL_KEYBOARD, storyDialog = STORY_DIALOG, acmm = ACMM, hero = HERO, schemeMarker = SCHEME_MARKER, motion = MOTION, noJs = NO_JS, keyboard = KEYBOARD } = {},
 ) {
   const problems = [];
   for (const engine of engines) {
@@ -257,6 +258,15 @@ export async function runGate(
             }
             if (page === storyDialog.page && storyDialog.viewportNames.includes(viewport.name)) {
               problems.push(...forEngine(dialogProblems(page, viewport, await handle.dialogFlow(storyDialog), storyDialog)));
+            }
+            if (keyboard) {
+              // Before the ACMM keyboard flow: that flow leaves focus on the
+              // tablist, which the hero's controls sit ahead of.
+              for (const target of carouselKeyboard) {
+                if (page === target.page && target.viewportNames.includes(viewport.name)) {
+                  problems.push(...forEngine(carouselKeyboardProblems(page, viewport, await handle.carouselKeyboardFlow(target, keyboard), keyboard)));
+                }
+              }
             }
             if (keyboard && page === acmm.page && acmm.viewportNames.includes(viewport.name)) {
               problems.push(...forEngine(acmmKeyboardProblems(page, viewport, await handle.acmmKeyboardFlow(acmm, keyboard), acmm, keyboard)));
@@ -795,6 +805,39 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
               }, acmm);
             }
             console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme: ACMM tablist ${flow.reached ? `reached by Tab after ${flow.tabs} press(es), ArrowRight ${flow.arrowMoved ? "moved the selection" : "did not move the selection"}, Enter ${flow.entered?.panelActive ? "activated the panel" : "did not activate the panel"}` : `not reachable within ${keyboard.acmmMaxTabs} Tab presses`}`);
+            return flow;
+          },
+          // The carousel controls' keyboard operation (#621): Tab (or
+          // Shift+Tab, since earlier steps leave focus anywhere) until focus
+          // lands on the carousel's "next" button, then press Enter and Space
+          // for real and read whether the current slide changed each time.
+          async carouselKeyboardFlow(target, keyboard) {
+            const flow = { name: target.name, missing: [], reached: false, tabs: 0, enterAdvanced: false, spaceAdvanced: false };
+            flow.missing = await tab.evaluate((cfg) => [cfg.next, cfg.slide].filter((selector) => !document.querySelector(selector)), target);
+            if (flow.missing.length) return flow;
+            const onNext = () => tab.evaluate((cfg) => Boolean(document.activeElement && document.activeElement.matches(cfg.next)), target);
+            const currentIndex = () =>
+              tab.evaluate((cfg) => {
+                const slides = Array.from(document.querySelectorAll(cfg.slide));
+                return slides.findIndex((slide) => (cfg.currentClass ? slide.classList.contains(cfg.currentClass) : !slide.hidden));
+              }, target);
+            flow.reached = await onNext();
+            for (const key of ["Tab", "Shift+Tab"]) {
+              for (let press = 1; !flow.reached && press <= keyboard.carouselMaxTabs; press++) {
+                await tab.keyboard.press(key);
+                flow.tabs++;
+                flow.reached = await onNext();
+              }
+            }
+            if (flow.reached) {
+              const start = await currentIndex();
+              await tab.keyboard.press("Enter");
+              const afterEnter = await currentIndex();
+              flow.enterAdvanced = afterEnter !== start;
+              await tab.keyboard.press("Space");
+              flow.spaceAdvanced = (await currentIndex()) !== afterEnter;
+            }
+            console.log(`[${engine.name}] ${page} at ${viewport.width}px in the ${scheme} color scheme: ${target.name} carousel next control ${flow.reached ? `reached after ${flow.tabs} press(es), Enter ${flow.enterAdvanced ? "advanced" : "did not advance"} the slide, Space ${flow.spaceAdvanced ? "advanced" : "did not advance"} it` : `not reachable within ${keyboard.carouselMaxTabs} presses each way`}`);
             return flow;
           },
           async heroVisibility(hero) {

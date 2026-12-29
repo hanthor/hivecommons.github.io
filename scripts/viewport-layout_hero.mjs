@@ -340,10 +340,29 @@ export function noJsProblems(page, viewport, flow, noJs = NO_JS) {
 //     roughly forty focusables ahead of it), then ArrowRight must move the
 //     selection and the focus, and Enter must activate the focused level's
 //     panel — the tablist operated end-to-end without a pointer.
+//   - the carousel keyboard flow (#621) reuses CAROUSEL_KEYBOARD's selectors for
+//     the hero and the projects carousel — `carouselMaxTabs` bounds the presses
+//     it takes (in either direction, since earlier steps leave focus
+//     somewhere on the page) to land focus on the carousel's "next" button,
+//     then Enter and Space must each advance the current slide. A synthetic
+//     `.click()` fires the handler whether or not the control is a focusable
+//     button, so only real key presses prove WCAG 2.1.1 for the controls.
 export const KEYBOARD = {
   walkMaxTabs: 8,
   acmmMaxTabs: 60,
+  carouselMaxTabs: 60,
 };
+
+// The carousel keyboard flow's targets (#621), one per carousel. `next` is the
+// control the flow Tabs to; `slide` lists the slides and `currentClass` names
+// the class marking the current one (null means the hero's convention: every
+// slide but the current one carries `hidden`). Selectors mirror HERO and
+// CAROUSEL (the live-tree tests hold them equal). The matrix contexts pin
+// reducedMotion: "reduce", so neither carousel auto-advances under the flow.
+export const CAROUSEL_KEYBOARD = [
+  { name: "hero", page: "index.html", viewportNames: ["mobile", "desktop"], next: "[data-hero-next]", slide: "[data-hero-slide]", currentClass: null },
+  { name: "projects", page: "projects/index.html", viewportNames: ["tablet", "desktop"], next: "[data-car-next]", slide: "[data-slide]", currentClass: "is-current" },
+];
 
 // Whether a keyboard-focused control's computed style shows a visible focus
 // indication (#506): a non-none outline with a positive width (the
@@ -467,6 +486,32 @@ export function acmmKeyboardProblems(page, viewport, flow, acmm = ACMM, keyboard
   }
   if (!flow.entered?.panelActive || flow.entered?.panelHidden !== "false") {
     problems.push(`${where}: Enter on a level button does not reveal its detail panel — the tablist cannot be activated from the keyboard (the #506 shape)`);
+  }
+  return problems;
+}
+
+// One problem per way a carousel's controls can fail keyboard activation in a
+// real browser (#621, WCAG 2.1.1). `flow` is what the browser reports after
+// Tab-walking to the "next" button and pressing Enter then Space:
+//   { name, missing, reached, tabs, enterAdvanced, spaceAdvanced }
+// where `reached` means a real Tab (or Shift+Tab) walk landed focus on the
+// button — a control that stopped being a focusable button is never reached —
+// and `enterAdvanced`/`spaceAdvanced` mean the current slide changed after
+// that key, which a handler moved to pointer-only events never does.
+export function carouselKeyboardProblems(page, viewport, flow, keyboard = KEYBOARD) {
+  const where = `${page} at a ${viewport.width}px viewport`;
+  if (flow.missing?.length) {
+    return [`${where}: the markup no longer carries ${flow.missing.join(", ")} — the ${flow.name} carousel keyboard step cannot run`];
+  }
+  if (!flow.reached) {
+    return [`${where}: the ${flow.name} carousel's next control is not reached by Tab within ${keyboard.carouselMaxTabs} presses — it is not a keyboard-focusable control (the #621 shape)`];
+  }
+  const problems = [];
+  if (!flow.enterAdvanced) {
+    problems.push(`${where}: Enter on the ${flow.name} carousel's next control does not advance the slide — the carousel cannot be operated from the keyboard (the #621 shape)`);
+  }
+  if (!flow.spaceAdvanced) {
+    problems.push(`${where}: Space on the ${flow.name} carousel's next control does not advance the slide — the carousel cannot be operated from the keyboard (the #621 shape)`);
   }
   return problems;
 }
