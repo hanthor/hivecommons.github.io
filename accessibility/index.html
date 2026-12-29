@@ -59,7 +59,7 @@
     <div class="wrap">
       <p class="kicker">Accessibility statement</p>
       <h1 id="accessibility-title">Accessibility</h1>
-      <p class="lede">hivecommons.dev targets <a href="https://www.w3.org/TR/WCAG21/">WCAG 2.1</a> Level AA. This page is the public record of that target: what the site's own checks enforce on every change, what we know is not covered yet, and how to tell us when something is wrong.</p>
+      <p class="lede">The pages this repository serves on hivecommons.dev target <a href="https://www.w3.org/TR/WCAG21/">WCAG 2.1</a> Level AA. Two pages on the domain come from sibling repositories and are outside that target for now; they are listed under known limitations. This page is the public record of that target: what the site's own checks enforce on every change, what we know is not covered yet, and how to tell us when something is wrong.</p>
       <p class="hero-note">We do not claim full conformance today. The gates below are what is actually enforced, and the <a href="#limitations-title">known limitations</a> are listed rather than implied away.</p>
       <div class="cta-row">
         <a class="btn btn-primary" href="https://github.com/hivecommons/hivecommons.github.io/issues/new?template=site_problem.yml">Report an accessibility problem</a>
@@ -103,6 +103,10 @@
         <p class="band-lede">These are the gaps we know about. They are tracked in the open, and a report that falls in one of them is still welcome — it changes the priority.</p>
       </div>
       <div class="story-grid">
+        <article class="story-card">
+          <h3>Pages served from sibling repositories</h3>
+          <p>The <a href="/software-factory/">/software-factory/</a> and <a href="/benchmarks/">/benchmarks/</a> pages live under hivecommons.dev but are published from other repositories, not this one. The checks described above do not run against them, so we make no WCAG 2.1 AA claim for those two pages. A report about either is still welcome.</p>
+        </article>
         <article class="story-card">
           <h3>Third-party embeds</h3>
           <p>The site embeds surfaces whose accessibility Hive Commons does not control and cannot gate: the YouTube player for featured talks, the Twitch stream, and the Google Calendar embed behind the <a href="/calendar">/calendar</a> shortcut. We gate what this site serves, not what those services render inside their frames.</p>
