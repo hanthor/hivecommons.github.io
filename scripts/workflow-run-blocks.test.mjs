@@ -1048,7 +1048,7 @@ test("close-linked-issues.yml recovered holds the alert-recovery contract", () =
   assert.deepEqual(recoveryJobProblems(closeLinkedYaml, { job: "close-linked-issues-recovered", needs: ["close-linked-issue"], event: null, merged: true, notFork: true }), []);
 });
 
-test("a scheduled or push alert job also fires when a watched job hits its timeout", () => {
+test("a scheduled, push or pull_request alert job also fires when a watched job hits its timeout", () => {
   const read = (name) => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
   for (const [file, job] of [
     ["links.yml", "availability-alert"],
