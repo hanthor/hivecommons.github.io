@@ -1014,8 +1014,15 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   job's `github-pages` install, #520 — a missing flag or a range still resolves to
   whatever rubygems.org serves at run time); the
   workflow declares a top-level `permissions:` block and nothing grants `write-all`; every
-  `actions/checkout` step sets `persist-credentials: false`; and every job with `runs-on`
-  sets `timeout-minutes`. OpenSSF Scorecard reads the same files but runs only on `main`
+  `actions/checkout` step sets `persist-credentials: false`; every job with `runs-on`
+  sets `timeout-minutes`; and no workflow triggers on `pull_request_target`,
+  `workflow_run`, `issue_comment`, `pull_request_review` or
+  `pull_request_review_comment` — triggers that run the base repository's workflow, with
+  its token and secrets, for events a fork pull request (or a review of, or comment on,
+  one) can raise, so a `pull_request:` → `pull_request_target:` flip in a merge hands
+  fork code the token (#689) — unless the file is listed in the gate's
+  `UNTRUSTED_TRIGGER_ALLOWLIST` with the reason that trigger cannot reach
+  fork-controlled code. OpenSSF Scorecard reads the same files but runs only on `main`
   and a lower score fails nothing, so a tag re-pin or a dropped `persist-credentials: false`
   would otherwise merge green. Each rule has a fixture self-test. Zero dependencies.
 - `node --test scripts/workflow-run-blocks.test.mjs` — static gate over the

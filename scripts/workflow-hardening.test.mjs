@@ -28,11 +28,13 @@
 //      of a single-line `run:`) carries an exact `--version <literal>` pin —
 //      a missing flag, a range or a constraint still resolves to whatever
 //      rubygems.org serves at run time (#520).
-//   7. No workflow triggers on `pull_request_target`, `workflow_run` or
-//      `issue_comment` unless it is listed in UNTRUSTED_TRIGGER_ALLOWLIST with
+//   7. No workflow triggers on `pull_request_target`, `workflow_run`,
+//      `issue_comment`, `pull_request_review` or `pull_request_review_comment`
+//      unless it is listed in UNTRUSTED_TRIGGER_ALLOWLIST with
 //      the reason that trigger cannot reach fork-controlled code. These
 //      triggers run the base repository's workflow with its write token and
-//      secrets while the event is raised by a fork pull request, so one merge
+//      secrets while the event is raised by a fork pull request (or a review
+//      of, or comment on, one), so one merge
 //      that flips `pull_request:` to `pull_request_target:` hands fork code
 //      the token — and no other gate looks at triggers (#689).
 // Usage: node --test scripts/workflow-hardening.test.mjs
@@ -155,10 +157,31 @@ export function topLevelPermissions(yaml) {
   return { line: i + 1, scalar: null, entries };
 }
 
+// Split `text` at each `sep` that sits at no `{}`/`[]` nesting depth, so a
+// flow form's nested values do not shatter the split: without it,
+// `on: {push: {branches: [main, v6]}}` reads `v6]}` as a trigger name.
+function splitTopLevel(text, sep) {
+  const out = [];
+  let depth = 0;
+  let cur = "";
+  for (const ch of text) {
+    if (ch === "{" || ch === "[") depth++;
+    else if (ch === "}" || ch === "]") depth--;
+    if (ch === sep && depth === 0) {
+      out.push(cur);
+      cur = "";
+    } else cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+
 // The trigger names a workflow's top-level `on:` declares, in file order:
-// `on: push`, `on: [push, pull_request]`, a block list, or a block map (keys
-// at the first child indent; deeper `types:`/`branches:` keys are not
-// triggers). The key may be quoted (`"on":`).
+// `on: push`, `on: [push, pull_request]`, a flow map (`on: {push: {…}}` — one
+// entry per top-level comma, and only the key before a top-level `:`), a
+// block list, or a block map (keys at the first child indent; deeper
+// `types:`/`branches:` keys are not triggers). The key may be quoted
+// (`"on":`).
 export function workflowTriggers(yaml) {
   const lines = yaml.split("\n");
   const i = lines.findIndex((l) => /^["']?on["']?\s*:/.test(l));
@@ -166,7 +189,8 @@ export function workflowTriggers(yaml) {
   const strip = (t) => t.replace(/\s+#.*$/, "").trim().replace(/^["']|["']$/g, "");
   const rest = lines[i].replace(/^["']?on["']?\s*:/, "").replace(/\s+#.*$/, "").trim();
   if (rest) {
-    return rest.replace(/^\[|\]$/g, "").replace(/^\{|\}$/g, "").split(",").map((t) => strip(t.split(":")[0])).filter(Boolean);
+    const inner = rest.replace(/^[[{]/, "").replace(/[\]}]$/, "").trim();
+    return splitTopLevel(inner, ",").map((t) => strip(splitTopLevel(t, ":")[0])).filter(Boolean);
   }
   const out = [];
   let childIndent = null;
@@ -183,8 +207,9 @@ export function workflowTriggers(yaml) {
 }
 
 // Triggers that run the base repository's workflow, with its token and
-// secrets, for events a fork pull request (or a comment on one) can raise.
-export const UNTRUSTED_TRIGGERS = ["pull_request_target", "workflow_run", "issue_comment"];
+// secrets, for events a fork pull request (or a review of, or comment on,
+// one) can raise.
+export const UNTRUSTED_TRIGGERS = ["pull_request_target", "workflow_run", "issue_comment", "pull_request_review", "pull_request_review_comment"];
 
 // workflow file name -> why that trigger cannot reach fork-controlled code.
 // Starts empty (#689): every entry must carry its reason, e.g.
@@ -502,13 +527,17 @@ test("fixture: workflowTriggers reads scalar, flow, block-list and block-map for
   assert.deepEqual(workflowTriggers(GOOD), ["pull_request"]);
   assert.deepEqual(workflowTriggers("on: push\njobs:\n"), ["push"]);
   assert.deepEqual(workflowTriggers("on: [push, pull_request_target]\njobs:\n"), ["push", "pull_request_target"]);
+  // A flow map: entries split at top-level commas only, so a comma nested in
+  // {} or [] does not shatter the value into garbage trigger names.
+  assert.deepEqual(workflowTriggers("on: {push: {branches: [main, v6]}}\njobs:\n"), ["push"]);
+  assert.deepEqual(workflowTriggers("on: {push: {branches: [main, v6]}, issue_comment: {types: [created]}}\njobs:\n"), ["push", "issue_comment"]);
   assert.deepEqual(workflowTriggers("on:\n  - push\n  - workflow_run\njobs:\n"), ["push", "workflow_run"]);
   assert.deepEqual(workflowTriggers('"on":\n  push:\n    branches: [main]\n  workflow_run:\n    workflows: [CI]\n    types: [completed]\njobs:\n'), ["push", "workflow_run"]);
   assert.deepEqual(workflowTriggers("on:\n    # note\n    schedule:\n      - cron: '1 * * * *'\n    pull_request_target:\njobs:\n"), ["schedule", "pull_request_target"]);
   assert.deepEqual(workflowTriggers("name: x\n"), []);
 });
 
-test("fixture: a pull_request_target, workflow_run or issue_comment trigger is reported, in a new file or as a one-word flip", () => {
+test("fixture: an untrusted trigger is reported, in a new file, as a one-word flip, as a review trigger or in a flow map", () => {
   const flip = hardeningProblems({ "w.yml": GOOD.replace("  pull_request:\n", "  pull_request_target:\n") });
   assert.equal(flip.length, 1, flip.join("\n"));
   assert.match(flip[0], /^\.github\/workflows\/w\.yml triggers on `pull_request_target` — /);
@@ -521,6 +550,13 @@ test("fixture: a pull_request_target, workflow_run or issue_comment trigger is r
   assert.match(run[0], /triggers on `workflow_run`/);
   const comment = hardeningProblems({ "w.yml": GOOD.replace("  pull_request:\n", "  issue_comment:\n") });
   assert.match(comment.join("\n"), /triggers on `issue_comment`/);
+  // A review raised from a fork is the same threat class as a comment on one.
+  const review = hardeningProblems({ "w.yml": GOOD.replace("  pull_request:\n", "  pull_request_review:\n") });
+  assert.equal(review.length, 1, review.join("\n"));
+  assert.match(review[0], /triggers on `pull_request_review`/);
+  const reviewComment = hardeningProblems({ "w.yml": GOOD.replace("on:\n  pull_request:\n", "on: {push: {branches: [main]}, pull_request_review_comment: {types: [created]}}\n") });
+  assert.equal(reviewComment.length, 1, reviewComment.join("\n"));
+  assert.match(reviewComment[0], /triggers on `pull_request_review_comment`/);
   const inline = hardeningProblems({ "w.yml": GOOD.replace("on:\n  pull_request:\n", "on: [push, pull_request_target]\n") });
   assert.equal(inline.length, 1, inline.join("\n"));
   const both = hardeningProblems({ "w.yml": GOOD.replace("  pull_request:\n", "  pull_request_target:\n  workflow_run:\n    workflows: [CI]\n") });
@@ -569,7 +605,7 @@ test("live tree: the build job's gem install exists and is pinned (the gem rule 
   assert.ok(installs.some((i) => /github-pages --version \d+/.test(i)), `expected links.yml's build job to install a pinned github-pages gem (have: ${installs.join(", ")})`);
 });
 
-test("live tree: every workflow declares a readable on: block and none uses an untrusted trigger", () => {
+test("live tree: every workflow declares a readable on: block and the allowlist is hygienic", () => {
   for (const [file, yaml] of Object.entries(live)) {
     assert.ok(workflowTriggers(yaml).length > 0, `${file} has no trigger the parser can read`);
   }
