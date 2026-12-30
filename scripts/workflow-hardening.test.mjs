@@ -28,6 +28,13 @@
 //      of a single-line `run:`) carries an exact `--version <literal>` pin —
 //      a missing flag, a range or a constraint still resolves to whatever
 //      rubygems.org serves at run time (#520).
+//   7. No workflow triggers on `pull_request_target`, `workflow_run` or
+//      `issue_comment` unless it is listed in UNTRUSTED_TRIGGER_ALLOWLIST with
+//      the reason that trigger cannot reach fork-controlled code. These
+//      triggers run the base repository's workflow with its write token and
+//      secrets while the event is raised by a fork pull request, so one merge
+//      that flips `pull_request:` to `pull_request_target:` hands fork code
+//      the token — and no other gate looks at triggers (#689).
 // Usage: node --test scripts/workflow-hardening.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -148,6 +155,42 @@ export function topLevelPermissions(yaml) {
   return { line: i + 1, scalar: null, entries };
 }
 
+// The trigger names a workflow's top-level `on:` declares, in file order:
+// `on: push`, `on: [push, pull_request]`, a block list, or a block map (keys
+// at the first child indent; deeper `types:`/`branches:` keys are not
+// triggers). The key may be quoted (`"on":`).
+export function workflowTriggers(yaml) {
+  const lines = yaml.split("\n");
+  const i = lines.findIndex((l) => /^["']?on["']?\s*:/.test(l));
+  if (i < 0) return [];
+  const strip = (t) => t.replace(/\s+#.*$/, "").trim().replace(/^["']|["']$/g, "");
+  const rest = lines[i].replace(/^["']?on["']?\s*:/, "").replace(/\s+#.*$/, "").trim();
+  if (rest) {
+    return rest.replace(/^\[|\]$/g, "").replace(/^\{|\}$/g, "").split(",").map((t) => strip(t.split(":")[0])).filter(Boolean);
+  }
+  const out = [];
+  let childIndent = null;
+  for (let j = i + 1; j < lines.length; j++) {
+    const l = lines[j];
+    if (l.trim() === "" || /^\s*#/.test(l)) continue;
+    if (/^\S/.test(l)) break;
+    if (childIndent === null) childIndent = indentOf(l);
+    if (indentOf(l) !== childIndent) continue;
+    const m = /^\s*(?:-\s+)?(["']?)([\w-]+)\1\s*(?::|(?:\s+#.*)?$)/.exec(l);
+    if (m) out.push(m[2]);
+  }
+  return out;
+}
+
+// Triggers that run the base repository's workflow, with its token and
+// secrets, for events a fork pull request (or a comment on one) can raise.
+export const UNTRUSTED_TRIGGERS = ["pull_request_target", "workflow_run", "issue_comment"];
+
+// workflow file name -> why that trigger cannot reach fork-controlled code.
+// Starts empty (#689): every entry must carry its reason, e.g.
+//   "label-pr.yml": "pull_request_target only labels; checks out nothing and runs no PR-supplied text",
+export const UNTRUSTED_TRIGGER_ALLOWLIST = {};
+
 // --- rules -------------------------------------------------------------------
 
 // workflows: { "links.yml": yaml }
@@ -185,6 +228,13 @@ export function hardeningProblems(workflows) {
         problems.push(`${at} installs ${g.gem} without --version — the gem resolves to whatever rubygems.org serves at run time`);
       } else if (!/^\d+(\.\d+)*$/.test(spec)) {
         problems.push(`${at} installs ${g.gem} with --version ${spec}, not an exact version literal — a range or constraint still floats with rubygems.org`);
+      }
+    }
+
+    // 7. triggers that hand fork-raised events the repository token
+    if (!UNTRUSTED_TRIGGER_ALLOWLIST[file]) {
+      for (const t of workflowTriggers(yaml)) {
+        if (UNTRUSTED_TRIGGERS.includes(t)) problems.push(`${where} triggers on \`${t}\` — it runs with the repository token and secrets for events fork pull requests can raise; use \`pull_request\`, or add the file to UNTRUSTED_TRIGGER_ALLOWLIST with the reason it cannot reach fork-controlled code`);
       }
     }
 
@@ -448,6 +498,55 @@ test("fixture: no workflows, no uses: lines or no jobs: block is reported instea
   assert.deepEqual(noJobs, [".github/workflows/w.yml has no `jobs:` block the parser can read"]);
 });
 
+test("fixture: workflowTriggers reads scalar, flow, block-list and block-map forms, quoted keys, and ignores nested keys", () => {
+  assert.deepEqual(workflowTriggers(GOOD), ["pull_request"]);
+  assert.deepEqual(workflowTriggers("on: push\njobs:\n"), ["push"]);
+  assert.deepEqual(workflowTriggers("on: [push, pull_request_target]\njobs:\n"), ["push", "pull_request_target"]);
+  assert.deepEqual(workflowTriggers("on:\n  - push\n  - workflow_run\njobs:\n"), ["push", "workflow_run"]);
+  assert.deepEqual(workflowTriggers('"on":\n  push:\n    branches: [main]\n  workflow_run:\n    workflows: [CI]\n    types: [completed]\njobs:\n'), ["push", "workflow_run"]);
+  assert.deepEqual(workflowTriggers("on:\n    # note\n    schedule:\n      - cron: '1 * * * *'\n    pull_request_target:\njobs:\n"), ["schedule", "pull_request_target"]);
+  assert.deepEqual(workflowTriggers("name: x\n"), []);
+});
+
+test("fixture: a pull_request_target, workflow_run or issue_comment trigger is reported, in a new file or as a one-word flip", () => {
+  const flip = hardeningProblems({ "w.yml": GOOD.replace("  pull_request:\n", "  pull_request_target:\n") });
+  assert.equal(flip.length, 1, flip.join("\n"));
+  assert.match(flip[0], /^\.github\/workflows\/w\.yml triggers on `pull_request_target` — /);
+  // A new, otherwise fully hardened workflow that checks out the PR head.
+  const added = hardeningProblems({ "good.yml": GOOD, "new.yml": GOOD.replace("  pull_request:\n", "  pull_request_target:\n").replace("persist-credentials: false", `persist-credentials: false\n          ref: \${{ github.event.pull_request.head.sha }}`) });
+  assert.equal(added.length, 1, added.join("\n"));
+  assert.match(added[0], /^\.github\/workflows\/new\.yml triggers on `pull_request_target`/);
+  const run = hardeningProblems({ "w.yml": GOOD.replace("  pull_request:\n", "  workflow_run:\n    workflows: [CI]\n    types: [completed]\n") });
+  assert.equal(run.length, 1, run.join("\n"));
+  assert.match(run[0], /triggers on `workflow_run`/);
+  const comment = hardeningProblems({ "w.yml": GOOD.replace("  pull_request:\n", "  issue_comment:\n") });
+  assert.match(comment.join("\n"), /triggers on `issue_comment`/);
+  const inline = hardeningProblems({ "w.yml": GOOD.replace("on:\n  pull_request:\n", "on: [push, pull_request_target]\n") });
+  assert.equal(inline.length, 1, inline.join("\n"));
+  const both = hardeningProblems({ "w.yml": GOOD.replace("  pull_request:\n", "  pull_request_target:\n  workflow_run:\n    workflows: [CI]\n") });
+  assert.equal(both.length, 2, both.join("\n"));
+});
+
+test("fixture: safe triggers and look-alike text are not reported; the allowlist starts empty", () => {
+  const safe = GOOD.replace("  pull_request:\n", "  push:\n    branches: [main]\n  pull_request:\n  schedule:\n    - cron: '1 * * * *'\n  workflow_dispatch:\n  repository_dispatch:\n    types: [x]\n");
+  assert.deepEqual(hardeningProblems({ "w.yml": safe }), []);
+  // fossa.yml-style: the name appears only in an expression, not as a trigger.
+  const expr = GOOD.replace("jobs:\n", "concurrency:\n  group: x-\${{ github.event_name == 'pull_request_target' }}\n\njobs:\n");
+  assert.deepEqual(hardeningProblems({ "w.yml": expr }), []);
+  assert.deepEqual(UNTRUSTED_TRIGGER_ALLOWLIST, {}, "adding an entry needs review: it must carry the reason it is safe");
+});
+
+test("fixture: an allowlisted workflow file is exempt from the trigger rule", () => {
+  const yaml = GOOD.replace("  pull_request:\n", "  pull_request_target:\n");
+  UNTRUSTED_TRIGGER_ALLOWLIST["w.yml"] = "fixture only";
+  try {
+    assert.deepEqual(hardeningProblems({ "w.yml": yaml }), []);
+  } finally {
+    delete UNTRUSTED_TRIGGER_ALLOWLIST["w.yml"];
+  }
+  assert.equal(hardeningProblems({ "w.yml": yaml }).length, 1);
+});
+
 // --- live tree -------------------------------------------------------------------
 
 const live = {};
@@ -468,4 +567,14 @@ test("live tree: the build job's gem install exists and is pinned (the gem rule 
   const installs = Object.entries(live).flatMap(([file, yaml]) => gemInstallLines(yaml).map((g) => `${file}:${g.line} ${g.text}`));
   assert.ok(installs.length >= 1, `no \`gem install\` line in any workflow — the gem pin rule matches nothing (have: ${installs.join(", ") || "none"})`);
   assert.ok(installs.some((i) => /github-pages --version \d+/.test(i)), `expected links.yml's build job to install a pinned github-pages gem (have: ${installs.join(", ")})`);
+});
+
+test("live tree: every workflow declares a readable on: block and none uses an untrusted trigger", () => {
+  for (const [file, yaml] of Object.entries(live)) {
+    assert.ok(workflowTriggers(yaml).length > 0, `${file} has no trigger the parser can read`);
+  }
+  for (const [file, reason] of Object.entries(UNTRUSTED_TRIGGER_ALLOWLIST)) {
+    assert.ok(file in live, `allowlist entry ${file} matches no workflow`);
+    assert.ok(String(reason).trim().length > 10, `allowlist entry ${file} needs a reason`);
+  }
 });
