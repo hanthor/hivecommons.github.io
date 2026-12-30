@@ -1140,6 +1140,7 @@ function runProbe(answers = {}, { summaryPath } = {}) {
 
 const NEWS = "https://hivecommons.dev/news/";
 const STYLE = "https://hivecommons.dev/style.css";
+const AGENDA_DOC = "https://docs.google.com/document/d/1eVJnPR4zua5ZhOqg-vVT-ndBpwXbPOdXar7AZqlqky0";
 
 test("probe run: a healthy origin passes without warnings and still leaves its latency record", () => {
   const { code, out, summary, record } = runProbe();
@@ -1175,6 +1176,17 @@ test("probe run: a red run keeps its record, and a non-200 answer does not count
   assert.equal(record.max_seconds, 12);
   assert.equal(record.timed, record.samples.length - 1);
   assert.match(summary, new RegExp(`Passed \\| ${record.probed - 2} of ${record.probed} `));
+});
+
+test("probe run: a failing live agenda doc is counted in the record's probed total, matching the error line", () => {
+  const { code, out, summary, record } = runProbe({ [`${AGENDA_DOC}/preview`]: "404 0.400000" });
+  const total = Number(/::error::\d+ of (\d+) probed pages/.exec(out)?.[1]);
+  assert.equal(code, 1, out);
+  assert.ok(total > 0, out);
+  assert.equal(record.failed, 1);
+  assert.equal(record.probed, total);
+  assert.equal(record.passed, total - 1);
+  assert.match(summary, new RegExp(`Passed \\| ${total - 1} of ${total} `));
 });
 
 test("probe run: a latency record that cannot be written warns instead of failing a healthy probe", () => {

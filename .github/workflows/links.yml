@@ -592,7 +592,7 @@ jobs:
           # Written before the verdict so a red run carries its record too. The
           # record is reporting: failing to write it warns, and never turns a
           # healthy site's probe red.
-          if ! write_latency_record "$((probed + asset_probed + video_probed + dest_probed + redirect_probed + notfound_probed))"; then
+          if ! write_latency_record "$((probed + asset_probed + video_probed + dest_probed + redirect_probed + notfound_probed + livedoc_probed))"; then
             echo "::warning::Could not write the probe's latency record (#636); the probe results in this log are unaffected"
           fi
           if (( failed > 0 )); then
