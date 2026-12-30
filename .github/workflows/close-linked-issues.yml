@@ -24,7 +24,7 @@ jobs:
     # scheduled runs. Same-repo PRs only: GitHub grants a fork's pull_request
     # runs a read-only token, so the job could not write the tracking issue
     # there and would only add a second red job to a run that is red already.
-    if: failure() && github.event.pull_request.head.repo.fork == false
+    if: always() && (failure() || contains(needs.*.result, 'cancelled')) && github.event.pull_request.head.repo.fork == false
     needs: [close-linked-issue]
     runs-on: ubuntu-latest
     timeout-minutes: 5

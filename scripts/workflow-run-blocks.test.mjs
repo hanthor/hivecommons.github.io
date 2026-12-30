@@ -1058,6 +1058,7 @@ test("a scheduled or push alert job also fires when a watched job hits its timeo
     ["fossa.yml", "fossa-alert"],
     ["news.yml", "refresh-alert"],
     ["scorecard.yml", "analysis-alert"],
+    ["close-linked-issues.yml", "close-linked-issues-alert"],
   ]) {
     const body = workflowJobs(read(file)).find((j) => j.name === job)?.body ?? "";
     assert.ok(body.includes("if: always() && (failure() || contains(needs.*.result, 'cancelled')) &&"), `${file} ${job}`);
